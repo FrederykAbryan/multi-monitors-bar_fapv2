@@ -64,6 +64,9 @@ export class MultiMonitorsDock {
         this._dash = nativeDash ?? new DashModule.Dash();
         this._dockStyle = null;
         if (!this._borrowedDash) {
+            // Same edge alignment the borrowed primary dash gets on reveal,
+            // so every monitor's dock sits on the bottom edge identically.
+            this._dash.y_align = Clutter.ActorAlign.END;
             this._isolation = new DashIsolation.DashMonitorIsolation(this._dash,
                 settings, () => this._getMonitorIndex());
         }
@@ -157,6 +160,13 @@ export class MultiMonitorsDock {
             // Sampling on Overview 'shown' could enlarge Show Apps under a
             // still pointer that Clutter never saw enter, so no leave-event
             // arrived when it moved straight to another monitor.
+        }
+
+        // Track the dash and its background so the desktop offset follows
+        // icon size and theme changes once their real allocations exist.
+        for (const actor of [this._slide, this._dash, this._dash._background]) {
+            actor?.connectObject?.('notify::allocation',
+                () => this._syncDesktopOffset(), this._bin);
         }
 
         this._updatePosition();
@@ -268,6 +278,7 @@ export class MultiMonitorsDock {
                 });
         }
         this._bin.visible = inOverview && this._showInOverview;
+        this._syncDesktopOffset();
         this._syncEdge();
         this._queuePositionUpdate();
     }
@@ -767,7 +778,7 @@ export class MultiMonitorsDock {
         // container would stretch it across our headroom) and may leave an
         // animation offset. Sit it on the monitor edge like extended docks.
         this._dash.y_align = Clutter.ActorAlign.END;
-        this._dash.translation_y = 0;
+        this._syncDesktopOffset();
         this._dash.opacity = 255;
         this._dash.show();
     }
@@ -785,6 +796,41 @@ export class MultiMonitorsDock {
         this._dash.opacity = opacity;
         this._dash.visible = visible;
         parent.queue_relayout();
+    }
+
+    _syncDesktopOffset() {
+        // Pin the visible dock background a small gap above the bin's bottom
+        // edge, which is the monitor edge. Measured from real allocations
+        // instead of trusting alignment: the slide does not reliably rest at
+        // the bottom of the taller bin (magnification headroom), and the
+        // dash also keeps a little empty space under its background. The
+        // bin clips anything moved past the monitor edge.
+        const background = this._dash._background;
+        const onDesktop = !this._inOverview && this._dash.get_parent?.() === this._slide;
+        if (!onDesktop || !background) {
+            // The borrowed dash's own value is restored when it is returned.
+            if (!this._borrowedDash)
+                this._dash.translation_y = 0;
+            return;
+        }
+        // Measure only from current allocations. Right after a reveal (or a
+        // reparent from Overview) the actors still report their previous
+        // geometry until laid out, and mid-transition backgrounds can be far
+        // shorter than the dash; both produced wrong offsets for a moment.
+        const settled = this._bin.visible &&
+            [this._slide, this._dash, background].every(a => a.has_allocation?.() ?? true) &&
+            background.height >= this._dash.height * 0.6;
+        if (settled) {
+            const visibleBottom = this._slide.y + this._dash.y + background.y + background.height;
+            const below = this._bin.height - visibleBottom;
+            const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+            this._desktopOffset = Math.max(0, Math.round(below - 6 * scale));
+        }
+        // The layout is the same on every reveal, so reuse the last measured
+        // offset immediately instead of showing the dock high for a frame.
+        const offset = this._desktopOffset ?? 0;
+        if (this._dash.translation_y !== offset)
+            this._dash.translation_y = offset;
     }
 
     _nativeOverviewOwnsLayout() {
@@ -963,6 +1009,13 @@ export class MultiMonitorsDock {
         const width = Math.min(this._monitor.width, Math.max(1, natWidth) + extra * 4);
         this._dockNaturalWidth = Math.max(1, natWidth);
         this._bin.set_size(width, natHeight + headroom);
+        // Reserve the headroom as top padding so the content box is exactly
+        // the dock's height. Child alignment inside the taller bin was
+        // unreliable: the dock sometimes sat centred in the headroom until
+        // an unrelated relayout dropped it to the bottom. Padding lies inside
+        // the clip, so magnified icons still paint there. St scales CSS px.
+        const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+        this._bin.style = `padding-top: ${headroom / scale}px;`;
         this._bin.set_position(
             this._monitor.x + Math.floor((this._monitor.width - width) / 2),
             this._monitor.y + this._monitor.height - natHeight - headroom

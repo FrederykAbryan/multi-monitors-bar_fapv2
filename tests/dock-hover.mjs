@@ -207,7 +207,7 @@ const context = vm.createContext({
         radius = 0;
         constructor(properties) { Object.assign(this, properties); }
     }},
-    St: {Bin: Actor, Widget: Actor}, GLib, Main,
+    St: {Bin: Actor, Widget: Actor, ThemeContext: {get_for_stage: () => ({scale_factor: 1})}}, GLib, Main,
     Clutter: {Timeline, EventType: {MOTION: 1}, ActorAlign: {CENTER: 1, END: 2}, EVENT_PROPAGATE: false,
         AnimationMode: {EASE_OUT_CUBIC: 1, EASE_IN_OUT_CUBIC: 2}},
     DashModule: {Dash}, OverviewControls: {},
@@ -228,6 +228,37 @@ const Dock = vm.runInContext(source.replace(/^import .*;\n/gm, '')
     .replace('export class MultiMonitorsDock', 'class MultiMonitorsDock') +
     '\nMultiMonitorsDock;', context);
 const dock = new Dock(monitor, settings);
+// Desktop dock background is pinned 6 px above the bin (monitor) bottom.
+// A hidden bin's geometry is stale: nothing is measured, nothing cached yet.
+dock._syncDesktopOffset();
+assert.equal(dock._dash.translation_y, 0, 'No offset before a settled measurement');
+const binWasVisible = dock._bin.visible;
+dock._bin.visible = true;
+Object.assign(dock._bin, {height: 152});
+Object.assign(dock._slide, {y: 72});
+Object.assign(dock._dash, {y: 0, height: 80});
+Object.assign(dock._dash._background, {y: 0, height: 50});
+dock._syncDesktopOffset();
+assert.equal(dock._dash.translation_y, 24, 'Drops empty space under the background');
+dock._slide.y = 36;
+dock._syncDesktopOffset();
+assert.equal(dock._dash.translation_y, 60, 'Also corrects a slide centred in the headroom');
+dock._dash._background.height = 20;
+dock._syncDesktopOffset();
+assert.equal(dock._dash.translation_y, 60, 'Ignores unsettled background allocations');
+dock._dash._background.height = 50;
+// Stale geometry while hidden must not replace the last good offset.
+dock._bin.visible = false;
+dock._slide.y = 0;
+dock._syncDesktopOffset();
+assert.equal(dock._dash.translation_y, 60, 'Hidden stale geometry reuses cached offset');
+dock._slide.y = 36;
+dock._bin.visible = binWasVisible;
+dock._inOverview = true;
+dock._syncDesktopOffset();
+assert.equal(dock._dash.translation_y, 0, 'Overview keeps native dash spacing');
+dock._inOverview = false;
+dock._syncDesktopOffset();
 assert.ok(dock._dash.styleClasses.has('mm-dock-light'));
 dock._interfaceSettings.scheme = 'prefer-dark';
 dock._interfaceSettings.emit('changed::color-scheme');
@@ -296,6 +327,7 @@ assert.equal(magnifyButtons[0].scale_x, 1);
 assert.ok(dock._dash._background.scale_x > 1, 'Dock background expands with the row');
 assert.equal(timelines.size, 0, 'No animation clock while settled');
 assert.equal(dock._bin.height, 152, 'Reserve hover and bounce headroom inside the monitor clip');
+assert.equal(dock._bin.style, 'padding-top: 72px;', 'Headroom is padding, so the dock never floats in it');
 // Bubbling child crossings must not collapse the effect.
 dock._bin.emit('leave-event');
 advance(160);
