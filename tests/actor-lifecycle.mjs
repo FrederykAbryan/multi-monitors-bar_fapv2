@@ -232,8 +232,13 @@ assert.deepEqual(sizedContainer.size, [24, 20], 'size pinned again once the sour
             super();
             this._gicon = null;
             this._iconName = null;
+            this._style = null;
             Object.assign(this, props);
         }
+        get style() { return this._style; }
+        set style(v) { this._style = v; }
+        get_style() { return this._style; }
+        set_style(v) { this._style = v; this.emit('notify::style'); }
         get gicon() { return this._gicon; }
         set gicon(v) { this._gicon = v; this.emit('notify::gicon'); }
         get icon_name() { return this._iconName; }
@@ -276,7 +281,18 @@ assert.deepEqual(sizedContainer.size, [24, 20], 'size pinned again once the sour
     plainIcon._iconName = 'audio-volume-high';
     const plainCopy = copier._createDisplayWidgetCopy(plainIcon);
     assert.equal(plainCopy.icon_name, 'audio-volume-high', 'themed icons copy by name');
-    console.log('Mirrored tray icon sync checks passed (live gicon + unmapped AppIndicator refresh)');
+
+    // Issue #69: AppIndicator icons carry an inline `padding: 0; margin: 0`.
+    // Without it the copy picks up the theme's icon padding and squeezes the
+    // label copy beside it into "…".
+    const styledIcon = new Icon();
+    styledIcon._iconName = 'battery-good-symbolic';
+    styledIcon._style = 'padding: 0; margin: 0;';
+    const styledCopy = copier._createDisplayWidgetCopy(styledIcon);
+    assert.equal(styledCopy.get_style(), 'padding: 0; margin: 0;', 'copy keeps the source inline style');
+    styledIcon.set_style('padding: 0; margin: 0 2px;');
+    assert.equal(styledCopy.get_style(), 'padding: 0; margin: 0 2px;', 'copy follows inline style changes');
+    console.log('Mirrored tray icon sync checks passed (live gicon + unmapped AppIndicator refresh + inline style)');
 }
 
 const dateMenu = methods('mmcalendar.js', 'MultiMonitorsDateMenuButton', [

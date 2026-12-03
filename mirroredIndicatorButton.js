@@ -1696,6 +1696,12 @@ export const MirroredIndicatorButton = GObject.registerClass(
                 const iconCopy = new St.Icon({
                     icon_size: this._getSourceIconSize(widget),
                     style_class: widget.get_style_class_name() || 'system-status-icon',
+                    // Carry the source's inline style too (issue #69).
+                    // AppIndicator icons set `padding: 0; margin: 0` inline;
+                    // without it the theme's .system-status-icon padding and
+                    // margin widen the copy, and the label copy beside it,
+                    // squeezed into the source-sized container, ellipsizes.
+                    style: widget.get_style(),
                     x_align: Clutter.ActorAlign.CENTER,
                     y_align: Clutter.ActorAlign.CENTER,
                     x_expand: false,
@@ -1720,6 +1726,7 @@ export const MirroredIndicatorButton = GObject.registerClass(
                     'notify::gicon', syncIcon,
                     'notify::icon-name', syncIcon,
                     'notify::icon-size', syncIcon,
+                    'notify::style', () => iconCopy.set_style(widget.get_style()),
                     iconCopy);
                 this._refreshUnmappedAppIndicatorIcon(widget, iconCopy);
 
