@@ -438,6 +438,10 @@ const MultiMonitorsPanel = GObject.registerClass(
             this.menuManager = new PopupMenu.PopupMenuManager(this);
             this._primaryPanelBoxes = [];
             this._panelRefreshTimeouts = [];
+            // destroy() runs the full _cleanup(), but the shell can dispose
+            // this panel from C at logout, skipping it (issue #70). Pending
+            // refreshes must still not outlive the panel.
+            this.connect('destroy', () => this._stopPanelRefreshes());
 
             // GNOME 46 FIX: Create boxes with proper expansion and alignment
             // Left box should expand and fill available space
@@ -548,6 +552,9 @@ const MultiMonitorsPanel = GObject.registerClass(
                 this._onExtensionStateChanged.bind(this));
 
             this._connectPrimaryPanelBoxWatchers();
+            // Like Main.panel's boxes, the tray only dies at shell teardown;
+            // a refresh after that rebuilds the date menu on it (issue #70).
+            Main.messageTray?.connectObject('destroy', () => this._stopPanelRefreshes(), this);
 
             // Multiple delayed checks to catch extensions that load at various times
             // Apps and Places extension can take several seconds to fully initialize
@@ -631,13 +638,14 @@ const MultiMonitorsPanel = GObject.registerClass(
                 this._primaryPanelBoxes.push(box);
                 box.connectObject('destroy', () => {
                     this._primaryPanelBoxes = this._primaryPanelBoxes.filter(actor => actor !== box);
+                    this._stopPanelRefreshes();
                 }, this);
                 watch(box);
             }
         }
 
         _schedulePanelRefresh(delays) {
-            if (!this._settings)
+            if (!this._settings || this._primaryPanelGone)
                 return;
             for (const timeoutId of this._panelRefreshTimeouts)
                 GLib.source_remove(timeoutId);
@@ -651,6 +659,21 @@ const MultiMonitorsPanel = GObject.registerClass(
                 });
                 this._panelRefreshTimeouts.push(timeoutId);
             }
+        }
+
+        // The shell only destroys Main.panel's boxes and the MessageTray when
+        // it tears itself down (logout/reboot, issue #70). Its 'shutdown'
+        // handler then spins a nested main loop before ours could run, so
+        // pending refreshes would fire there and rebuild mirrors from disposed
+        // actors, which can abort the shell. Stop refreshing for good.
+        _stopPanelRefreshes() {
+            this._primaryPanelGone = true;
+            for (const timeoutId of this._panelRefreshTimeouts ?? [])
+                GLib.source_remove(timeoutId);
+            this._panelRefreshTimeouts = [];
+            for (const timeoutId of this._initialCheckTimeouts ?? [])
+                GLib.source_remove(timeoutId);
+            this._initialCheckTimeouts = [];
         }
 
         vfunc_map() {
@@ -1412,7 +1435,7 @@ const MultiMonitorsPanel = GObject.registerClass(
         }
 
         _updatePanel() {
-            if (!this._settings)
+            if (!this._settings || this._primaryPanelGone)
                 return;
             // Hide only what this refresh does not show again. Hiding everything
             // first made every item flicker and closed its open menu.

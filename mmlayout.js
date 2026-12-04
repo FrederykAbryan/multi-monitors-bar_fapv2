@@ -73,6 +73,16 @@ export class MultiMonitorsPanelBox {
 			clip_to_allocation: true,
 			visible: true
 		});
+		// The box can be disposed from C when the shell tears the stage down
+		// (logout, issue #70); later geometry work must not touch it.
+		this.disposed = false;
+		this.panelBox.connect('destroy', () => {
+			this.disposed = true;
+			if (this._geometryIdleId) {
+				GLib.source_remove(this._geometryIdleId);
+				this._geometryIdleId = 0;
+			}
+		});
 		// Do not use trackFullscreen: GNOME picks the monitor from the actor's
 		// allocation, and addChrome() checks it before the box is ever
 		// allocated. The 0x0 rect at the origin maps to the primary monitor,
@@ -171,6 +181,8 @@ export class MultiMonitorsPanelBox {
 	}
 
 	updatePanel(monitor) {
+		if (this.disposed)
+			return;
 		this._monitor = {
 			x: monitor.x,
 			y: monitor.y,
@@ -196,7 +208,7 @@ export class MultiMonitorsPanelBox {
 	// machinery can produce an infinite layout pass that freezes the shell.
 	// Defer to idle so the enforcement runs outside the current pass.
 	_onAllocationChanged() {
-		if (this._geometryGiveUp || this._geometryIdleId || !this.panelBox || !this._monitor)
+		if (this.disposed || this._geometryGiveUp || this._geometryIdleId || !this.panelBox || !this._monitor)
 			return;
 
 		if (!this._geometryNeedsUpdate())
@@ -220,7 +232,7 @@ export class MultiMonitorsPanelBox {
 	}
 
 	_applyMonitorGeometry() {
-		if (!this.panelBox || !this._monitor)
+		if (this.disposed || !this.panelBox || !this._monitor)
 			return;
 
 		if (!this._geometryNeedsUpdate()) {
@@ -633,6 +645,8 @@ export class MultiMonitorsLayoutManager {
 		this._geometrySyncTimeoutIds = [];
 
 		this._syncPanelsToCurrentMonitors();
+		if (this._panelBoxesTornDown())
+			return;
 
 		for (const delay of [50, 250, 1000, 2500, 5000, 10000]) {
 			const tid = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delay, () => {
@@ -646,7 +660,21 @@ export class MultiMonitorsLayoutManager {
 		}
 	}
 
+	// hidePanel() cancels the geometry syncs before it destroys our boxes, so
+	// a disposed box here means the shell is tearing the stage down (logout,
+	// issue #70). The panels inside are gone too.
+	_panelBoxesTornDown() {
+		return this.mmPanelBox.some(box => box?.disposed);
+	}
+
 	_syncPanelsToCurrentMonitors() {
+		if (this._panelBoxesTornDown()) {
+			for (const tid of this._geometrySyncTimeoutIds)
+				GLib.source_remove(tid);
+			this._geometrySyncTimeoutIds = [];
+			return;
+		}
+
 		// Fullscreen transitions can emit workareas changes without a
 		// monitors-changed signal. Re-apply panel geometry explicitly.
 		let j = 0;
