@@ -37,6 +37,7 @@ import * as DashIsolation from './dashIsolation.js';
 import * as MMOverview from './mmoverview.js';
 import * as MMPanel from './mmpanel.js';
 import * as ScreenshotPatch from './screenshotPatch.js';
+import * as AltTabPatch from './altTabPatch.js';
 import { MonitorIndicatorsController } from './monitorIndicatorsDialog.js';
 import {
 	PANEL_LAYOUT_KEY, mergePanelColorStyle, panelColor, panelColorDeclaration,
@@ -541,6 +542,8 @@ export default class MultiMonitorsExtension extends Extension {
 
 		// Patch screenshot UI to open on cursor's monitor (or all monitors based on setting)
 		ScreenshotPatch.patchScreenshotUI(this._settings);
+		// Mirror the Alt+Tab switcher onto every monitor
+		AltTabPatch.patchAltTab(this._settings);
 		this._monitorIndicators = new MonitorIndicatorsController(this._settings, () => mmPanel);
 		this._ensureOverviewDashIsolation();
 	}
@@ -562,6 +565,7 @@ export default class MultiMonitorsExtension extends Extension {
 		this._destroyPrimaryDock();
 		// Unpatch screenshot UI
 		ScreenshotPatch.unpatchScreenshotUI();
+		AltTabPatch.unpatchAltTab();
 
 		if (this._prepareForSleepId) {
 			this._loginManager.disconnect(this._prepareForSleepId);

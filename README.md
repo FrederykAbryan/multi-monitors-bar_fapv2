@@ -28,6 +28,7 @@ An updated fork of [spin83/multi-monitors-add-on](https://github.com/spin83/mult
 | **Per-monitor bar layout** | Set the position of each extended panel and choose a color for each monitor |
 | **Indicator exclusion list** | Prevent specific indicators from being transferred (e.g. Fildem) |
 | **Screenshot tools on all monitors** | Clone the screenshot toolbar to every screen, or follow the cursor |
+| **Alt+Tab on all monitors** | Show the Alt+Tab app/window switcher, including the Alt+\` window thumbnails, on every monitor instead of only the primary one |
 | **Blur my Shell integration** | Automatically register secondary panels for blur effects |
 | **Overview on extended monitors** | Show App Grid & Search on secondary displays |
 | **Dock on extended monitors** | Show the overview dock on secondary displays and optionally reveal docks by hovering at the bottom edge |
@@ -115,6 +116,7 @@ the shared panel color, or the theme color when no shared color is set.
 | Enable Blur my Shell | `enable-blur-my-shell` | `true` |
 | Hot Corners | `org.gnome.desktop.interface enable-hot-corners` | (system default) |
 | Screenshot on All Monitors | `screenshot-on-all-monitors` | `false` |
+| Alt+Tab Switcher on All Monitors | `alt-tab-on-all-monitors` | `true` |
 | Force Workspaces on All Displays | `force-workspaces-on-all-displays` | `true` |
 | Overview on Extended Monitors | `show-overview-on-extended-monitors` | `true` |
 | Dock on Extended Monitors | `show-dock-on-extended-monitors` | `false` |
@@ -164,6 +166,26 @@ Object.keys(Main.panel.statusArea)
    ls ~/.local/share/gnome-shell/extensions/multi-monitors-bar@frederykabryan/schemas/gschemas.compiled
    ```
 3. Restart GNOME Shell.
+</details>
+
+<details>
+<summary><strong>Alt+Tab switcher is shown only on the main monitor</strong></summary>
+
+Make sure *Show Alt+Tab switcher on all monitors* is on (`alt-tab-on-all-monitors`):
+```bash
+gsettings --schemadir ~/.local/share/gnome-shell/extensions/multi-monitors-bar@frederykabryan/schemas get org.gnome.shell.extensions.multi-monitors-bar alt-tab-on-all-monitors
+```
+The copies on other monitors are live clones of the real switcher. Keyboard input is handled by the
+original popup, and clicking an item on any monitor selects it, but hover highlighting only works on
+the primary copy.
+</details>
+
+<details>
+<summary><strong>Extension is disabled again after login (NixOS / declarative dconf)</strong></summary>
+
+If `org/gnome/shell/enabled-extensions` is managed declaratively (e.g. Home Manager `dconf.settings`),
+it is reset on every activation and `gnome-extensions enable` does not persist. Add
+`multi-monitors-bar@frederykabryan` to that list in your configuration.
 </details>
 
 <details>
@@ -218,6 +240,7 @@ rm -rf ~/.local/share/gnome-shell/extensions/multi-monitors-bar@frederykabryan
 ├── mirroredIndicatorButton.js    # Generic indicator mirroring via Clutter.Clone
 ├── statusIndicatorsController.js # Manages indicator transfer lifecycle
 ├── screenshotPatch.js            # Screenshot UI cloning to all monitors
+├── altTabPatch.js                # Alt+Tab switcher mirroring to all monitors
 ├── mmPanelConstants.js           # Shared constants and settings keys
 ├── common.js                     # Shell version detection & utility helpers
 ├── utils.js                      # Misc utilities
