@@ -72,6 +72,7 @@ class MultiMonitorsPrefsWidget extends Gtk.Grid {
         this._addBooleanSwitch(_('Enable Blur my Shell integration.'), 'enable-blur-my-shell');
         this._addSettingsBooleanSwitch(_('Enable hot corners.'), this._desktopSettings, ENABLE_HOT_CORNERS);
         this._addBooleanSwitch(_('Show screenshot tools on all monitors.'), SCREENSHOT_ON_ALL_MONITORS_ID);
+        this._addBooleanSwitch(_('Show Alt+Tab switcher on all monitors.'), 'alt-tab-on-all-monitors');
         this._addBooleanSwitch(_('Force workspaces on all displays.'), FORCE_WORKSPACES_ON_ALL_DISPLAYS_ID);
         this._addBooleanSwitch(_('Show App Grid and Search on extended monitors.'), SHOW_OVERVIEW_ON_EXTENDED_MONITORS_ID);
         this._addBooleanSwitch(_('Show dock on extended monitors.'), SHOW_DOCK_ON_EXTENDED_MONITORS_ID);

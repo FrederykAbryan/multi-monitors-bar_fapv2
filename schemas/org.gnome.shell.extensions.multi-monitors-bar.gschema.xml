@@ -110,6 +110,13 @@
         simultaneously. When disabled, they appear only on the monitor where the cursor is.</description>
     </key>
 
+    <key name="alt-tab-on-all-monitors" type="b">
+      <default>true</default>
+      <summary>Show the Alt+Tab switcher on all monitors.</summary>
+      <description>When enabled, the Alt+Tab window/application switcher is shown on every
+        monitor, not only the primary one. Keyboard input is still handled by a single switcher.</description>
+    </key>
+
     <key name="force-workspaces-on-all-displays" type="b">
       <default>true</default>
       <summary>Force workspaces on all displays.</summary>
