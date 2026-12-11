@@ -586,6 +586,7 @@ export const MultiMonitorsControlsManager = GObject.registerClass(
             this._appDisplay.visible = false;
             this._appDisplay.x_expand = true;
             this._appDisplay.y_expand = true;
+            this._appDisplay.connect('destroy', actor => this._releaseNativeAppDisplay(actor));
             this._configureNativeAppDisplayLayout();
 
             // Populate app grid with installed applications
@@ -969,6 +970,26 @@ export const MultiMonitorsControlsManager = GObject.registerClass(
 
         _filterAppGrid(searchText) {
             this._syncAppGridState(searchText);
+        }
+
+        // GNOME's AppDisplay is built to live for the whole session, so it never
+        // drops some handlers it puts on shared objects: Main.overview 'hidden',
+        // the 'app-picker-layout' setting (through its PageManager) and its
+        // folder icons' 'apps-changed'. Once our copy is destroyed (the extension
+        // is disabled on lock and enabled again on unlock), those handlers still
+        // run and reach its disposed grids. That fails inside a dash drop and can
+        // leave the drag grab stuck, freezing the screen. Cut those paths here.
+        _releaseNativeAppDisplay(appDisplay) {
+            if (appDisplay._overviewHiddenId) {
+                Main.overview.disconnect(appDisplay._overviewHiddenId);
+                appDisplay._overviewHiddenId = 0;
+            }
+
+            // GNOME keeps no IDs for the other handlers, but they call these
+            // methods by name, so empty methods stop them.
+            appDisplay._redisplay = () => {};
+            appDisplay._savePages = () => {};
+            appDisplay.goToPage = () => {};
         }
 
         _refreshNativeAppDisplay() {
