@@ -407,6 +407,10 @@ export default class MultiMonitorsExtension extends Extension {
 		const newCount = Main.layoutManager.monitors.length;
 		const newPrimary = Main.layoutManager.primaryIndex;
 		const primaryMonitor = Main.layoutManager.monitors[newPrimary];
+		// The borrowed Shell dash was destroyed under the dock (another dock
+		// extension replaced it): start over with the current one.
+		if (this._primaryDock?.disposed)
+			this._destroyPrimaryDock();
 		if (!primaryMonitor) {
 			this._destroyPrimaryDock();
 		} else if (this._primaryDock) {

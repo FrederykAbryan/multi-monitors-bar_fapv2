@@ -116,6 +116,23 @@ export class MultiMonitorsDock {
             affectsStruts: false,
             trackFullscreen: false,
         });
+        // At logout the shell disposes these actors from C without destroy()
+        // ever running (issue #70). Handlers on long-lived objects and pending
+        // sources would then keep reaching the dead actors; release them.
+        this._disposed = false;
+        this._destroying = false;
+        this._dashDisposed = false;
+        this._bin.connect('destroy', () => this._onActorDisposed());
+        this._edge.connect('destroy', () => this._onActorDisposed());
+        this._dashDestroyId = this._dash.connect('destroy', () => {
+            // Its own handlers and the show-apps button die with it.
+            this._dashDestroyId = 0;
+            this._dashDisposed = true;
+            this._heightChangedId = null;
+            this._widthChangedId = null;
+            this._showAppsButtonId = null;
+            this._onActorDisposed();
+        });
         this._edge.connect('enter-event', () => {
             this._revealDock();
             return Clutter.EVENT_PROPAGATE;
@@ -234,6 +251,8 @@ export class MultiMonitorsDock {
     }
 
     _syncEdge() {
+        if (this._disposed)
+            return;
         this._edge.visible = this._canReveal();
         if (!this._edge.visible && !this._inOverview)
             this._hideDesktopDock();
@@ -635,7 +654,7 @@ export class MultiMonitorsDock {
     }
 
     _dismissDock() {
-        if (this._launchBounce || this._inOverview || !this._bin.visible || this._hiding)
+        if (this._disposed || this._launchBounce || this._inOverview || !this._bin.visible || this._hiding)
             return;
         this._hideDesktopDock(true);
         // Hiding uncovers the edge beneath the pointer. Do not interpret that
@@ -924,6 +943,10 @@ export class MultiMonitorsDock {
     }
 
     _syncShowAppsButton() {
+        // The overview adjustment outlives the dock; its handler may still
+        // fire after the shell disposed our actors.
+        if (this._disposed)
+            return;
         const adjustment = this._getOverviewStateAdjustment();
         if (!adjustment)
             return;
@@ -933,6 +956,8 @@ export class MultiMonitorsDock {
     }
 
     _onShowAppsButtonToggled() {
+        if (this._disposed)
+            return;
         if (this._borrowedDash) {
             // Shell's own toggle handler changes the overview state, but
             // does not open it when this button is used from the desktop.
@@ -991,7 +1016,7 @@ export class MultiMonitorsDock {
     }
 
     _updatePosition() {
-        if (!this._bin || !this._dash || this._nativeOverviewOwnsLayout())
+        if (this._disposed || !this._bin || !this._dash || this._nativeOverviewOwnsLayout())
             return;
 
         // Use the Dash's natural height; fall back to 60 px
@@ -1038,6 +1063,8 @@ export class MultiMonitorsDock {
     }
 
     updateMonitor(monitor) {
+        if (this._disposed)
+            return;
         if (!this._inOverview)
             this._hideDesktopDock();
         this._monitor = {
@@ -1049,56 +1076,103 @@ export class MultiMonitorsDock {
         this._updatePosition();
     }
 
-    destroy() {
-        // Disconnect every handler before touching any actor, so nothing can
-        // call back into a half-destroyed dock. No "destroying" flag needed.
-        this._settings.disconnect(this._hoverSettingId);
-        this._settings.disconnect(this._magnificationSettingId);
-        Main.sessionMode.disconnect(this._sessionUpdatedId);
-        global.display.disconnect(this._fullscreenChangedId);
-        global.display.disconnect(this._focusWindowId);
-        Main.overview.disconnect(this._overviewHiddenId);
-        this._isolation?.destroy();
-        this._isolation = null;
-        // 'startup-complete' and the app-item 'clicked' handlers are owned by
-        // this._bin via connectObject and drop when it is destroyed below.
-
-        if (this._overviewShowingId) {
-            Main.overview.disconnect(this._overviewShowingId);
-            this._overviewShowingId = null;
+    // Drop every handler on objects that outlive the dock (settings, session,
+    // display, overview, and the dash while it lives) and every pending
+    // source. Touches none of our actors, so it is safe after the shell has
+    // disposed them; idempotent, as both destroy() and disposal call it.
+    _releaseExternal() {
+        for (const [emitter, key] of [
+            [this._settings, '_hoverSettingId'],
+            [this._settings, '_magnificationSettingId'],
+            [Main.sessionMode, '_sessionUpdatedId'],
+            [global.display, '_fullscreenChangedId'],
+            [global.display, '_focusWindowId'],
+            [Main.overview, '_overviewShowingId'],
+            [Main.overview, '_overviewHidingId'],
+            [Main.overview, '_overviewHiddenId'],
+        ]) {
+            if (this[key])
+                emitter.disconnect(this[key]);
+            this[key] = null;
         }
 
-        if (this._overviewHidingId) {
-            Main.overview.disconnect(this._overviewHidingId);
-            this._overviewHidingId = null;
-        }
-
-        if (this._stateAdjustment && this._stateAdjustmentId) {
+        // A plain GObject we hold a reference to: still safe to disconnect.
+        if (this._stateAdjustment && this._stateAdjustmentId)
             this._stateAdjustment.disconnect(this._stateAdjustmentId);
-            this._stateAdjustment = null;
-            this._stateAdjustmentId = null;
+        this._stateAdjustment = null;
+        this._stateAdjustmentId = null;
+
+        // Unset by the dash's own 'destroy' handler once it is gone.
+        for (const key of ['_heightChangedId', '_widthChangedId']) {
+            if (this[key])
+                this._dash.disconnect(this[key]);
+            this[key] = null;
         }
 
-        const showAppsButton = this._getLocalShowAppsButton();
-        if (showAppsButton && this._showAppsButtonId) {
-            showAppsButton.disconnect(this._showAppsButtonId);
-            this._showAppsButtonId = null;
-        }
-
-        if (this._dash && this._heightChangedId) {
-            this._dash.disconnect(this._heightChangedId);
-            this._heightChangedId = null;
-        }
-        if (this._dash && this._widthChangedId) {
-            this._dash.disconnect(this._widthChangedId);
-            this._widthChangedId = null;
-        }
-
-        this._hideDesktopDock();
         if (this._positionIdleId) {
             global.compositor.get_laters().remove(this._positionIdleId);
             this._positionIdleId = 0;
         }
+        if (this._hideTimeoutId) {
+            GLib.source_remove(this._hideTimeoutId);
+            this._hideTimeoutId = 0;
+        }
+        this._clearRearm();
+    }
+
+    get disposed() {
+        return this._disposed;
+    }
+
+    // The shell disposed the bin, edge or dash from C (logout, issue #70):
+    // stop all deferred work now, before the shell's nested main loop runs it.
+    _onActorDisposed() {
+        if (this._destroying || this._disposed)
+            return;
+        this._disposed = true;
+        this._releaseExternal();
+        // Timelines are not actors; stop them without touching their targets.
+        this._magnificationTimeline?.stop();
+        this._magnificationTimeline = null;
+        this._launchBounce?.timeline.stop();
+        this._launchBounce = null;
+        this._magnifiedIcons.clear();
+        this._nativePlacement = null;
+    }
+
+    destroy() {
+        // Disconnect every handler before touching any actor, so nothing can
+        // call back into a half-destroyed dock.
+        this._destroying = true;
+        this._releaseExternal();
+        // DashIsolation cancels its own pending work when the dash dies, but
+        // its destroy() reads the dash.
+        if (!this._dashDisposed)
+            this._isolation?.destroy();
+        this._isolation = null;
+        // 'startup-complete' and the app-item 'clicked' handlers are owned by
+        // this._bin via connectObject and drop when it is destroyed below.
+
+        if (this._showAppsButtonId) {
+            this._getLocalShowAppsButton()?.disconnect(this._showAppsButtonId);
+            this._showAppsButtonId = null;
+        }
+        // A borrowed dash outlives the dock.
+        if (this._dashDestroyId) {
+            this._dash.disconnect(this._dashDestroyId);
+            this._dashDestroyId = 0;
+        }
+
+        // The shell already disposed (some of) our actors: nothing to restore.
+        if (this._disposed) {
+            this._edge = null;
+            this._bin = null;
+            this._slide = null;
+            this._dash = null;
+            return;
+        }
+
+        this._hideDesktopDock();
 
         Main.layoutManager.removeChrome(this._edge);
         this._edge.destroy();
