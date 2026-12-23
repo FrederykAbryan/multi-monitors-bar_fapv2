@@ -97,10 +97,20 @@ export class DashMonitorIsolation {
             `changed::${ISOLATE_DOCK_MONITORS_ID}`, () => this._sync(),
             `changed::${ISOLATE_DOCK_WORKSPACES_ID}`, () => this._sync(),
             this);
-        // The overview dash can be destroyed by the Shell at logout before
-        // disable(); never let a pending refresh touch a disposed dash.
-        this._dash.connectObject('destroy', () => this._cancelPending(), this);
+        // The overview dash can be destroyed before disable(): by the Shell at
+        // logout, or by Dash to Dock when it is disabled first (the screen
+        // shield disables all extensions) or rebuilds its docks.
+        this._dash.connectObject('destroy', () => this._onDashDestroyed(), this);
         this._sync();
+    }
+
+    _onDashDestroyed() {
+        // The dash takes its icons and our box handler with it. Drop every
+        // other handler, source and later that could still reach it, then
+        // let go of it: destroy() must not touch the disposed dash.
+        this._settings.disconnectObject(this);
+        this._releaseHandlers();
+        this._dash = null;
     }
 
     _sync() {
@@ -179,8 +189,13 @@ export class DashMonitorIsolation {
     }
 
     _disable() {
+        this._releaseHandlers();
+        this._restoreDash();
+    }
+
+    // Everything _enable() set up outside the dash. Idempotent.
+    _releaseHandlers() {
         this._cancelPending();
-        this._dash._box.disconnectObject(this);
         global.display.disconnectObject(this);
         global.workspace_manager.disconnectObject(this);
         Main.layoutManager.disconnectObject(this);
@@ -189,6 +204,11 @@ export class DashMonitorIsolation {
         this._windows.clear();
         this._pendingPlacements.clear();
         this._pendingExisting.clear();
+    }
+
+    // Everything _enable() patched on the dash and its icons. Idempotent.
+    _restoreDash() {
+        this._dash._box.disconnectObject(this);
         this._dash._appSystem = this._appSystem;
         for (const item of this._dash._box.get_children())
             this._unpatchItem(item);
@@ -569,13 +589,19 @@ export class DashMonitorIsolation {
     destroy() {
         instances.delete(this);
         this._settings.disconnectObject(this);
-        this._dash.disconnectObject(this);
-        // Always undo everything, whatever the settings say: _disable() is
-        // idempotent (it also cancels pending work), so no timeout, later,
-        // handler or patch outlives us.
-        this._disable();
-        this._dash._queueRedisplay();
+        // Always undo everything, whatever the settings say: both halves of
+        // _disable() are idempotent (they also cancel pending work), so no
+        // timeout, later, handler or patch outlives us.
+        this._releaseHandlers();
+        // Null once the dash was destroyed before us (see _onDashDestroyed()).
+        // Dash to Dock's _queueRedisplay() then throws "Invalid work id",
+        // which would abort the extension's disable() half-way.
+        if (this._dash) {
+            this._dash.disconnectObject(this);
+            this._restoreDash();
+            this._dash._queueRedisplay();
+            this._dash = null;
+        }
         this._active = false;
-        this._dash = null;
     }
 }
