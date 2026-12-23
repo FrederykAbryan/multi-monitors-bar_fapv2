@@ -37,6 +37,7 @@ import * as DashIsolation from './dashIsolation.js';
 import * as MMOverview from './mmoverview.js';
 import * as MMPanel from './mmpanel.js';
 import * as ScreenshotPatch from './screenshotPatch.js';
+import * as AltTabPatch from './altTabPatch.js';
 import { MonitorIndicatorsController } from './monitorIndicatorsDialog.js';
 import {
 	PANEL_LAYOUT_KEY, mergePanelColorStyle, panelColor, panelColorDeclaration,
@@ -414,7 +415,15 @@ export default class MultiMonitorsExtension extends Extension {
 		} else if (!Main.layoutManager._startingUp && Main.overview.dash?.get_parent()) {
 			// Borrow the initialized Shell dash only when the pointer reveals it.
 			this._primaryDock = new MMDock.MultiMonitorsDock(primaryMonitor,
-				this._settings, { showInOverview: false, nativeDash: Main.overview.dash });
+				this._settings, {
+					showInOverview: false,
+					nativeDash: Main.overview.dash,
+					// The dash was destroyed under the dock (Dash to Dock
+					// owns it); the next relayout borrows the current one.
+					onLost: () => {
+						this._primaryDock = null;
+					},
+				});
 		}
 		if (this._mmMonitors !== newCount || this._primaryIndex !== newPrimary) {
 
@@ -541,6 +550,8 @@ export default class MultiMonitorsExtension extends Extension {
 
 		// Patch screenshot UI to open on cursor's monitor (or all monitors based on setting)
 		ScreenshotPatch.patchScreenshotUI(this._settings);
+		// Mirror the Alt+Tab switcher onto every monitor
+		AltTabPatch.patchAltTab(this._settings);
 		this._monitorIndicators = new MonitorIndicatorsController(this._settings, () => mmPanel);
 		this._ensureOverviewDashIsolation();
 	}
@@ -562,6 +573,7 @@ export default class MultiMonitorsExtension extends Extension {
 		this._destroyPrimaryDock();
 		// Unpatch screenshot UI
 		ScreenshotPatch.unpatchScreenshotUI();
+		AltTabPatch.unpatchAltTab();
 
 		if (this._prepareForSleepId) {
 			this._loginManager.disconnect(this._prepareForSleepId);
