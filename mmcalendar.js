@@ -898,6 +898,12 @@ const MultiMonitorsDateMenuButton = (() => {
 
             this._mmDisconnectSingletonSignals();
 
+            // Upstream's MessagesIndicator also never disconnects from the message
+            // tray sources, which outlive it. Stop late count changes from reaching
+            // _sync(), which reads the settings it drops on destroy.
+            if (DateMenu.DateMenuButton && this._indicator)
+                this._indicator._sync = () => {};
+
             if (this._sessionModeUpdatedId && MainRef?.sessionMode) {
                 MainRef.sessionMode.disconnect(this._sessionModeUpdatedId);
                 this._sessionModeUpdatedId = null;
