@@ -17,6 +17,14 @@ class Signals {
         const id = this.connect(name, callback);
         (owner.ownedConnections ??= []).push([this, id]);
     }
+    disconnectObject(owner) {
+        owner.ownedConnections = (owner.ownedConnections ?? []).filter(([object, id]) => {
+            if (object !== this)
+                return true;
+            this.disconnect(id);
+            return false;
+        });
+    }
     emit(name, ...args) {
         for (const handler of [...this.handlers.values()]) {
             if (handler.name === name)
