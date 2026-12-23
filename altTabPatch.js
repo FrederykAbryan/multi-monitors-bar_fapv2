@@ -25,6 +25,9 @@ along with this program; if not, visit https://www.gnu.org/licenses/.
 // Alt+` shows under the list is cloned the same way, at the same offset.
 // Keyboard handling stays on the real popup; clicks on a clone are mapped
 // back to the item underneath.
+//
+// Alternatively, show the real popup only on the active monitor (the one with
+// the pointer, like the screenshot tools). There are no clones in that mode.
 
 import Clutter from 'gi://Clutter';
 import St from 'gi://St';
@@ -34,6 +37,7 @@ import * as SwitcherPopup from 'resource:///org/gnome/shell/ui/switcherPopup.js'
 import { InjectionManager } from 'resource:///org/gnome/shell/extensions/extension.js';
 
 export const ALT_TAB_ON_ALL_MONITORS_ID = 'alt-tab-on-all-monitors';
+export const ALT_TAB_ON_ACTIVE_MONITOR_ID = 'alt-tab-on-active-monitor';
 
 let _injectionManager = null;
 // Mirrors of the switchers that are open now, so disabling removes them too.
@@ -235,16 +239,41 @@ export function patchAltTab(settings) {
 
 	_injectionManager.overrideMethod(proto, 'show', original => {
 		return function (...args) {
+			const onActive = settings.get_boolean(ALT_TAB_ON_ACTIVE_MONITOR_ID);
+			// Decide once, before show() allocates the popup, so it does not
+			// jump when the pointer moves to another monitor.
+			if (onActive && _isMirrored(this))
+				this._mmMonitorIndex = global.display.get_current_monitor();
 			const shown = original.apply(this, args);
 			// show() can finish and destroy the popup straight away when Alt was
 			// already released, so only mirror a popup that is still alive.
-			if (shown && !this._mmMirror && _isMirrored(this) && this._switcherList &&
+			if (shown && !onActive && !this._mmMirror && _isMirrored(this) && this._switcherList &&
 				settings.get_boolean(ALT_TAB_ON_ALL_MONITORS_ID) &&
 				Main.layoutManager.monitors.length > 1 && this.get_stage())
 				this._mmMirror = new SwitcherMirror(this);
 			return shown;
 		};
 	});
+
+	// GNOME sizes and centres the list, its icons and the thumbnail strip on
+	// layoutManager.primaryMonitor. Point that at the active monitor for the
+	// length of this synchronous call, so a smaller monitor gets a list that fits.
+	for (const popupClass of [AltTab.AppSwitcherPopup, AltTab.WindowSwitcherPopup]) {
+		_injectionManager.overrideMethod(popupClass.prototype, 'vfunc_allocate', original => {
+			return function (box) {
+				const {layoutManager} = Main;
+				const primary = layoutManager.primaryMonitor;
+				// Not set outside this mode; gone if that monitor was unplugged.
+				layoutManager.primaryMonitor =
+					layoutManager.monitors[this._mmMonitorIndex] ?? primary;
+				try {
+					original.call(this, box);
+				} finally {
+					layoutManager.primaryMonitor = primary;
+				}
+			};
+		});
+	}
 
 	// The Alt+` thumbnail strip is created on demand, after show() has returned.
 	_injectionManager.overrideMethod(AltTab.AppSwitcherPopup.prototype, '_createThumbnails', original => {
