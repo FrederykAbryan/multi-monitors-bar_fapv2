@@ -117,6 +117,13 @@
         monitor, not only the primary one. Keyboard input is still handled by a single switcher.</description>
     </key>
 
+    <key name="alt-tab-on-active-monitor" type="b">
+      <default>false</default>
+      <summary>Show the Alt+Tab switcher only on the active monitor.</summary>
+      <description>When enabled, the Alt+Tab window/application switcher is shown only on the
+        monitor with the mouse pointer. Takes priority over alt-tab-on-all-monitors.</description>
+    </key>
+
     <key name="force-workspaces-on-all-displays" type="b">
       <default>true</default>
       <summary>Force workspaces on all displays.</summary>

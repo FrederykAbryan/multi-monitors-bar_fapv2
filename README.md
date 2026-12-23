@@ -117,6 +117,7 @@ the shared panel color, or the theme color when no shared color is set.
 | Hot Corners | `org.gnome.desktop.interface enable-hot-corners` | (system default) |
 | Screenshot on All Monitors | `screenshot-on-all-monitors` | `false` |
 | Alt+Tab Switcher on All Monitors | `alt-tab-on-all-monitors` | `true` |
+| Alt+Tab Switcher Only on the Active Monitor (the one with the pointer; overrides the setting above) | `alt-tab-on-active-monitor` | `false` |
 | Force Workspaces on All Displays | `force-workspaces-on-all-displays` | `true` |
 | Overview on Extended Monitors | `show-overview-on-extended-monitors` | `true` |
 | Dock on Extended Monitors | `show-dock-on-extended-monitors` | `false` |
@@ -178,6 +179,8 @@ gsettings --schemadir ~/.local/share/gnome-shell/extensions/multi-monitors-bar@f
 The copies on other monitors are live clones of the real switcher. Keyboard input is handled by the
 original popup, and clicking an item on any monitor selects it, but hover highlighting only works on
 the primary copy.
+
+Extensions that replace the switcher, such as CoverflowAltTab, use their own monitor settings instead.
 </details>
 
 <details>

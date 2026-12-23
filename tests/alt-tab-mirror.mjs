@@ -65,7 +65,11 @@ class SwitcherPopup extends Actor {
             this._switcherList.destroy();
         });
     }
-    show() { return true; }
+    show() {
+        this.vfunc_allocate(null);
+        return true;
+    }
+    vfunc_allocate(_box) { this.shownOn = layoutManager.primaryMonitor; }
     _isActorOutside() { return true; }
 }
 class AppSwitcherPopup extends SwitcherPopup {
@@ -77,7 +81,10 @@ const layoutManager = Object.assign(new Emitter(), {
     primaryIndex: 0,
     monitors: [{x: 0, y: 0, width: 1920, height: 1080}, {x: 1920, y: 0, width: 1280, height: 1024}],
 });
+layoutManager.primaryMonitor = layoutManager.monitors[0];
 let enabled = true;
+let activeOnly = false;
+let currentMonitor = 1;
 let pointer = [0, 0];
 class InjectionManager {
     saved = [];
@@ -100,9 +107,9 @@ const {patchAltTab, unpatchAltTab} = vm.runInNewContext(
         AltTab: {AppSwitcherPopup, WindowSwitcherPopup},
         SwitcherPopup: {SwitcherPopup},
         InjectionManager,
-        global: {get_pointer: () => pointer},
+        global: {get_pointer: () => pointer, display: {get_current_monitor: () => currentMonitor}},
     });
-const settings = {get_boolean: () => enabled};
+const settings = {get_boolean: key => key === 'alt-tab-on-active-monitor' ? activeOnly : enabled};
 
 function assertReleased(what) {
     assert.equal(uiGroup.size, 0, `${what}: no copy left on screen`);
@@ -166,11 +173,34 @@ for (const strip of [false, true]) {
     popup.destroy();
 }
 
+// Active monitor only: GNOME's popup moves there and nothing is mirrored.
+patchAltTab(settings);
+activeOnly = true;
+for (const Popup of [AppSwitcherPopup, WindowSwitcherPopup]) {
+    const popup = new Popup();
+    popup.show();
+    assert.equal(popup.shownOn, layoutManager.monitors[1], 'shown on the active monitor');
+    assert.equal(layoutManager.primaryMonitor, layoutManager.monitors[0], 'primary monitor restored');
+    assert.equal(uiGroup.size, 0, 'no copies in this mode');
+    currentMonitor = 0;
+    popup.vfunc_allocate(null);
+    assert.equal(popup.shownOn, layoutManager.monitors[1], 'stays put when the pointer moves');
+    currentMonitor = 1;
+    const unplugged = layoutManager.monitors.pop();
+    popup.vfunc_allocate(null);
+    assert.equal(popup.shownOn, layoutManager.monitors[0], 'falls back to the primary monitor');
+    layoutManager.monitors.push(unplugged);
+    popup.destroy();
+}
+activeOnly = false;
+unpatchAltTab();
+
 // Switched off in the settings: nothing is mirrored.
 enabled = false;
 patchAltTab(settings);
 const plain = new WindowSwitcherPopup();
 plain.show();
+assert.equal(plain.shownOn, layoutManager.monitors[0], 'default stays on the primary monitor');
 assert.equal(uiGroup.size, 0);
 plain.destroy();
 unpatchAltTab();
