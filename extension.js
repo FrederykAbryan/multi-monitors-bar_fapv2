@@ -724,7 +724,9 @@ export default class MultiMonitorsExtension extends Extension {
 		if (sessionMode.isLocked)
 			return false;
 
-		return !sessionMode.currentMode || sessionMode.currentMode === 'user';
+		// GNOME Classic runs as mode 'classic' with parentMode 'user'.
+		return !sessionMode.currentMode || sessionMode.currentMode === 'user' ||
+			sessionMode.parentMode === 'user';
 	}
 
 	_isOverviewIdle() {

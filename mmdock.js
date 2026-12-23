@@ -228,7 +228,10 @@ export class MultiMonitorsDock {
         return !this._inOverview &&
             !Main.layoutManager._startingUp &&
             !Main.overview.visible && !Main.overview.animationInProgress &&
-            !Main.sessionMode.isLocked && Main.sessionMode.currentMode === 'user' &&
+            !Main.sessionMode.isLocked &&
+            // GNOME Classic runs as mode 'classic' with parentMode 'user'.
+            (Main.sessionMode.currentMode === 'user' ||
+                Main.sessionMode.parentMode === 'user') &&
             !Main.layoutManager.monitors.some(monitor =>
                 monitor.x === this._monitor.x && monitor.y === this._monitor.y &&
                 monitor.inFullscreen) &&
