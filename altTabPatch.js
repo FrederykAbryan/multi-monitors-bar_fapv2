@@ -36,6 +36,8 @@ import { InjectionManager } from 'resource:///org/gnome/shell/extensions/extensi
 export const ALT_TAB_ON_ALL_MONITORS_ID = 'alt-tab-on-all-monitors';
 
 let _injectionManager = null;
+// Mirrors of the switchers that are open now, so disabling removes them too.
+const _mirrors = new Set();
 
 function _isMirrored(popup) {
 	return popup instanceof AltTab.AppSwitcherPopup ||
@@ -48,16 +50,21 @@ class SwitcherMirror {
 		this._list = popup._switcherList;
 		this._clones = [];
 		// Window-thumbnail strips (Alt+`) come and go while the popup is open.
-		// Maps each strip actor to { clones, ids }.
+		// Maps each strip actor to its clones.
 		this._thumbs = new Map();
-		this._listIds = [];
-		this._popupIds = [];
+		_mirrors.add(this);
 
-		this._listIds.push(this._list.connect('notify::allocation', () => this._layout()));
-		this._popupIds.push(popup.connect('notify::opacity', () => this._syncOpacity()));
-		this._popupIds.push(popup.connect('button-press-event',
-			(_actor, event) => this._onButtonPress(event)));
-		this._monitorsId = Main.layoutManager.connect('monitors-changed', () => this._rebuild());
+		// The popup destroys its list before our own handlers on the popup's
+		// 'destroy' run, so tear down from the list, while both still exist.
+		this._list.connectObject(
+			'notify::allocation', () => this._layout(),
+			'destroy', () => this.destroy(),
+			this);
+		popup.connectObject(
+			'notify::opacity', () => this._syncOpacity(),
+			'button-press-event', (_actor, event) => this._onButtonPress(event),
+			this);
+		Main.layoutManager.connectObject('monitors-changed', () => this._rebuild(), this);
 
 		this._rebuild();
 		if (popup._thumbnails)
@@ -84,40 +91,32 @@ class SwitcherMirror {
 			clone.destroy();
 		const monitors = this._secondaryMonitors();
 		this._clones = monitors.map(monitor => this._makeClone(this._list, monitor));
-		for (const [actor, entry] of this._thumbs)
-			entry.clones = monitors.map(monitor => this._makeClone(actor, monitor));
+		for (const actor of this._thumbs.keys())
+			this._thumbs.set(actor, monitors.map(monitor => this._makeClone(actor, monitor)));
 		this._layout();
 	}
 
 	_allClones() {
-		const thumbClones = [...this._thumbs.values()].flatMap(entry => entry.clones);
-		return [...this._clones, ...thumbClones];
+		return [...this._clones, ...[...this._thumbs.values()].flat()];
 	}
 
 	addThumbnails(actor) {
-		if (!this._popup || !actor || this._thumbs.has(actor))
+		if (!actor || this._thumbs.has(actor))
 			return;
-		const entry = {
-			clones: this._secondaryMonitors().map(monitor => this._makeClone(actor, monitor)),
-			ids: [],
-		};
-		entry.ids.push(actor.connect('notify::allocation', () => this._layout()));
-		entry.ids.push(actor.connect('destroy', () => this._removeThumbnails(actor, false)));
-		this._thumbs.set(actor, entry);
+		this._thumbs.set(actor,
+			this._secondaryMonitors().map(monitor => this._makeClone(actor, monitor)));
+		actor.connectObject(
+			'notify::allocation', () => this._layout(),
+			'destroy', () => this._removeThumbnails(actor),
+			this);
 		this._layout();
 	}
 
-	_removeThumbnails(actor, disconnect) {
-		const entry = this._thumbs.get(actor);
-		if (!entry)
-			return;
-		this._thumbs.delete(actor);
-		if (disconnect) {
-			for (const id of entry.ids)
-				actor.disconnect(id);
-		}
-		for (const clone of entry.clones)
+	_removeThumbnails(actor) {
+		actor.disconnectObject(this);
+		for (const clone of this._thumbs.get(actor))
 			clone.destroy();
+		this._thumbs.delete(actor);
 	}
 
 	_syncOpacity() {
@@ -128,8 +127,6 @@ class SwitcherMirror {
 	// Scale is uniform and only ever shrinks, so a list sized for a large
 	// primary monitor still fits on a smaller secondary one.
 	_layout() {
-		if (!this._popup)
-			return;
 		const [width, height] = this._list.get_size();
 		if (width <= 0 || height <= 0)
 			return;
@@ -150,12 +147,12 @@ class SwitcherMirror {
 		// A thumbnail strip keeps the offset from the list that it has on the
 		// primary monitor, scaled like the list clone and kept on its monitor.
 		const [listX, listY] = this._list.get_transformed_position();
-		for (const [actor, entry] of this._thumbs) {
+		for (const [actor, clones] of this._thumbs) {
 			const [width_, height_] = actor.get_size();
 			if (width_ <= 0 || height_ <= 0)
 				continue;
 			const [actorX, actorY] = actor.get_transformed_position();
-			for (const clone of entry.clones) {
+			for (const clone of clones) {
 				const base = this._clones.find(c => c._mmMonitor === clone._mmMonitor);
 				if (!base)
 					continue;
@@ -214,23 +211,16 @@ class SwitcherMirror {
 	}
 
 	destroy() {
-		if (!this._popup)
-			return;
-		if (this._monitorsId) {
-			Main.layoutManager.disconnect(this._monitorsId);
-			this._monitorsId = 0;
-		}
-		for (const id of this._listIds)
-			this._list.disconnect(id);
-		for (const id of this._popupIds)
-			this._popup.disconnect(id);
-		this._listIds = [];
-		this._popupIds = [];
+		_mirrors.delete(this);
+		Main.layoutManager.disconnectObject(this);
+		this._list.disconnectObject(this);
+		this._popup.disconnectObject(this);
 		for (const actor of [...this._thumbs.keys()])
-			this._removeThumbnails(actor, true);
+			this._removeThumbnails(actor);
 		for (const clone of this._clones)
 			clone.destroy();
 		this._clones = [];
+		this._popup._mmMirror = null;
 		this._popup = null;
 		this._list = null;
 	}
@@ -250,13 +240,8 @@ export function patchAltTab(settings) {
 			// already released, so only mirror a popup that is still alive.
 			if (shown && !this._mmMirror && _isMirrored(this) && this._switcherList &&
 				settings.get_boolean(ALT_TAB_ON_ALL_MONITORS_ID) &&
-				Main.layoutManager.monitors.length > 1 && this.get_stage()) {
+				Main.layoutManager.monitors.length > 1 && this.get_stage())
 				this._mmMirror = new SwitcherMirror(this);
-				this.connect('destroy', () => {
-					this._mmMirror?.destroy();
-					this._mmMirror = null;
-				});
-			}
 			return shown;
 		};
 	});
@@ -287,4 +272,6 @@ export function patchAltTab(settings) {
 export function unpatchAltTab() {
 	_injectionManager?.clear();
 	_injectionManager = null;
+	for (const mirror of [..._mirrors])
+		mirror.destroy();
 }
