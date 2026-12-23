@@ -34,9 +34,11 @@ import * as DashIsolation from './dashIsolation.js';
  * Neither the dock nor its edge trigger reserves desktop space.
  */
 export class MultiMonitorsDock {
-    constructor(monitor, settings, {showInOverview = true, nativeDash = null} = {}) {
+    constructor(monitor, settings, {showInOverview = true, nativeDash = null, onLost = null} = {}) {
         this._settings = settings;
         this._showInOverview = showInOverview;
+        // Lets the owner drop its reference when our actors are destroyed.
+        this._onLost = onLost;
         this._hideTimeoutId = 0;
         this._positionIdleId = 0;
         this._rearmTimeoutId = 0;
@@ -52,12 +54,7 @@ export class MultiMonitorsDock {
             height: monitor.height,
         };
 
-        this._heightChangedId = null;
-        this._showAppsButtonId = null;
         this._stateAdjustment = null;
-        this._stateAdjustmentId = null;
-        this._overviewShowingId = null;
-        this._overviewHidingId = null;
         this._ignoreShowAppsButtonToggle = false;
 
         this._borrowedDash = !!nativeDash;
@@ -71,8 +68,8 @@ export class MultiMonitorsDock {
                 settings, () => this._getMonitorIndex());
         }
 
-        this._connectShowAppsButton();
-
+        // The bin owns every handler this dock puts on longer-lived objects
+        // (connectObject), so they all drop when it is destroyed.
         // Match the dock width so empty space beside it remains clickable.
         this._bin = new St.Bin({
             name: 'multiMonitorsDockBin',
@@ -81,6 +78,7 @@ export class MultiMonitorsDock {
             reactive: true,
             clip_to_allocation: true,
         });
+        this._connectShowAppsButton();
         // Keep the input region stationary and clip the moving content at
         // the monitor edge, including when another display is below this one.
         this._slide = new St.Bin({
@@ -116,6 +114,10 @@ export class MultiMonitorsDock {
             affectsStruts: false,
             trackFullscreen: false,
         });
+        // At logout the Shell destroys these actors from C, without calling
+        // our destroy(), and Dash to Dock can destroy a borrowed dash.
+        for (const actor of [this._bin, this._edge, this._dash])
+            actor.connectObject('destroy', () => this._onActorDestroyed(actor), this);
         this._edge.connect('enter-event', () => {
             this._revealDock();
             return Clutter.EVENT_PROPAGATE;
@@ -170,41 +172,41 @@ export class MultiMonitorsDock {
         }
 
         this._updatePosition();
-        this._heightChangedId = this._dash.connect('notify::height',
-            () => this._queuePositionUpdate());
-        this._widthChangedId = this._dash.connect('notify::width',
-            () => this._queuePositionUpdate());
+        this._dash.connectObject('notify::height',
+            () => this._queuePositionUpdate(), this._bin);
+        this._dash.connectObject('notify::width',
+            () => this._queuePositionUpdate(), this._bin);
         // The dash is allocated the bin's fixed width, so adding or removing
         // icons never changes its width by itself. Re-measure whenever its
         // content asks for a new layout (also tracks icon scale animations).
         this._dash.connectObject('queue-relayout',
             () => this._queuePositionUpdate(), this._bin);
-        this._overviewShowingId = Main.overview.connect('showing', () => {
+        Main.overview.connectObject('showing', () => {
             this._setOverviewMode(true);
             this._connectOverviewStateAdjustment();
-        });
-        this._overviewHidingId = Main.overview.connect('hiding', () => {
+        }, this._bin);
+        Main.overview.connectObject('hiding', () => {
             this._stopLaunchBounce();
             this._resetMagnification();
             this._setShowAppsChecked(false);
-        });
-        this._overviewHiddenId = Main.overview.connect('hidden',
-            () => this._setOverviewMode(false));
-        this._hoverSettingId = settings.connect('changed::reveal-dock-on-hover',
-            () => this._syncEdge());
-        this._magnificationSettingId = settings.connect('changed::dock-magnification', () => {
+        }, this._bin);
+        Main.overview.connectObject('hidden',
+            () => this._setOverviewMode(false), this._bin);
+        settings.connectObject('changed::reveal-dock-on-hover',
+            () => this._syncEdge(), this._bin);
+        settings.connectObject('changed::dock-magnification', () => {
             this._resetMagnification();
             this._updatePosition();
             this._updateMagnification(...global.get_pointer());
-        });
-        this._sessionUpdatedId = Main.sessionMode.connect('updated',
-            () => this._syncEdge());
-        this._fullscreenChangedId = global.display.connect('in-fullscreen-changed',
-            () => this._syncEdge());
-        this._focusWindowId = global.display.connect('notify::focus-window', () => {
+        }, this._bin);
+        Main.sessionMode.connectObject('updated',
+            () => this._syncEdge(), this._bin);
+        global.display.connectObject('in-fullscreen-changed',
+            () => this._syncEdge(), this._bin);
+        global.display.connectObject('notify::focus-window', () => {
             if (global.display.focus_window)
                 this._dismissDock();
-        });
+        }, this._bin);
         Main.layoutManager.connectObject('startup-complete',
             () => {
                 if (!this._borrowedDash)
@@ -863,11 +865,11 @@ export class MultiMonitorsDock {
 
     _connectShowAppsButton() {
         const button = this._getLocalShowAppsButton();
-        if (!button || this._showAppsButtonId)
+        if (!button)
             return;
 
-        this._showAppsButtonId = button.connect('notify::checked',
-            () => this._onShowAppsButtonToggled());
+        button.connectObject('notify::checked',
+            () => this._onShowAppsButtonToggled(), this._bin);
     }
 
     _getOverviewControls() {
@@ -896,12 +898,10 @@ export class MultiMonitorsDock {
         if (!adjustment || adjustment === this._stateAdjustment)
             return;
 
-        if (this._stateAdjustment && this._stateAdjustmentId)
-            this._stateAdjustment.disconnect(this._stateAdjustmentId);
-
+        this._stateAdjustment?.disconnectObject(this._bin);
         this._stateAdjustment = adjustment;
-        this._stateAdjustmentId = adjustment.connect('notify::value',
-            () => this._syncShowAppsButton());
+        adjustment.connectObject('notify::value',
+            () => this._syncShowAppsButton(), this._bin);
         this._syncShowAppsButton();
     }
 
@@ -1038,6 +1038,9 @@ export class MultiMonitorsDock {
     }
 
     updateMonitor(monitor) {
+        // Null once the Shell destroyed our actors (see _onActorDestroyed()).
+        if (!this._bin)
+            return;
         if (!this._inOverview)
             this._hideDesktopDock();
         this._monitor = {
@@ -1049,60 +1052,78 @@ export class MultiMonitorsDock {
         this._updatePosition();
     }
 
-    destroy() {
-        // Disconnect every handler before touching any actor, so nothing can
-        // call back into a half-destroyed dock. No "destroying" flag needed.
-        this._settings.disconnect(this._hoverSettingId);
-        this._settings.disconnect(this._magnificationSettingId);
-        Main.sessionMode.disconnect(this._sessionUpdatedId);
-        global.display.disconnect(this._fullscreenChangedId);
-        global.display.disconnect(this._focusWindowId);
-        Main.overview.disconnect(this._overviewHiddenId);
-        this._isolation?.destroy();
-        this._isolation = null;
-        // 'startup-complete' and the app-item 'clicked' handlers are owned by
-        // this._bin via connectObject and drop when it is destroyed below.
+    // Stop everything that could call back into the dock: handlers on objects
+    // that outlive it, and pending sources. Touches no actor geometry or
+    // state, so it is also safe while the Shell is destroying our actors.
+    _releaseExternal() {
+        for (const emitter of [this._settings, this._interfaceSettings,
+            Main.sessionMode, Main.overview, Main.layoutManager, global.display,
+            this._stateAdjustment, this._getLocalShowAppsButton(), this._dash])
+            emitter?.disconnectObject(this._bin);
+        this._stateAdjustment = null;
+        for (const actor of [this._bin, this._edge, this._dash])
+            actor.disconnectObject(this);
 
-        if (this._overviewShowingId) {
-            Main.overview.disconnect(this._overviewShowingId);
-            this._overviewShowingId = null;
-        }
-
-        if (this._overviewHidingId) {
-            Main.overview.disconnect(this._overviewHidingId);
-            this._overviewHidingId = null;
-        }
-
-        if (this._stateAdjustment && this._stateAdjustmentId) {
-            this._stateAdjustment.disconnect(this._stateAdjustmentId);
-            this._stateAdjustment = null;
-            this._stateAdjustmentId = null;
-        }
-
-        const showAppsButton = this._getLocalShowAppsButton();
-        if (showAppsButton && this._showAppsButtonId) {
-            showAppsButton.disconnect(this._showAppsButtonId);
-            this._showAppsButtonId = null;
-        }
-
-        if (this._dash && this._heightChangedId) {
-            this._dash.disconnect(this._heightChangedId);
-            this._heightChangedId = null;
-        }
-        if (this._dash && this._widthChangedId) {
-            this._dash.disconnect(this._widthChangedId);
-            this._widthChangedId = null;
-        }
-
-        this._hideDesktopDock();
         if (this._positionIdleId) {
             global.compositor.get_laters().remove(this._positionIdleId);
             this._positionIdleId = 0;
         }
+        if (this._hideTimeoutId) {
+            GLib.source_remove(this._hideTimeoutId);
+            this._hideTimeoutId = 0;
+        }
+        this._clearRearm();
+        this._isolation?.destroy();
+        this._isolation = null;
+    }
+
+    // The bin, the edge or the dash is being destroyed by someone else. The
+    // dock cannot work without any of them, so take down the rest as well.
+    // Nothing is restored on the dash: it is going away too.
+    _onActorDestroyed(actor) {
+        this._releaseExternal();
+
+        this._launchBounce?.timeline.stop();
+        this._launchBounce = null;
+        this._magnificationTimeline?.stop();
+        this._magnificationTimeline = null;
+        this._magnifiedIcons.clear();
+        this._magnificationBackground = null;
+        this._magnificationRowClip = undefined;
+        this._nativePlacement = null;
+
+        // Clutter must not destroy the bin while it still holds a child that
+        // is already being destroyed.
+        if (actor === this._dash && this._dash.get_parent() === this._slide)
+            this._slide.remove_child(this._dash);
+        // Destroyed chrome is untracked by the layout manager itself.
+        for (const own of [this._edge, this._bin]) {
+            if (own !== actor)
+                own.destroy();
+        }
+        this._forgetActors();
+        this._onLost?.();
+    }
+
+    _forgetActors() {
+        this._edge = null;
+        this._bin = null;
+        this._slide = null;
+        this._dash = null;
+    }
+
+    destroy() {
+        // Null once the Shell destroyed our actors: everything was already
+        // released then (see _onActorDestroyed()).
+        if (!this._bin)
+            return;
+        // Disconnect every handler before touching any actor, so nothing can
+        // call back into a half-destroyed dock.
+        this._releaseExternal();
+        this._hideDesktopDock();
 
         Main.layoutManager.removeChrome(this._edge);
         this._edge.destroy();
-        this._edge = null;
 
         if (this._inOverview && !this._borrowedDash)
             Main.layoutManager.overviewGroup.remove_child(this._bin);
@@ -1111,8 +1132,6 @@ export class MultiMonitorsDock {
 
         this._restoreDockStyle();
         this._bin.destroy();
-        this._bin = null;
-        this._slide = null;
-        this._dash = null;
+        this._forgetActors();
     }
 }

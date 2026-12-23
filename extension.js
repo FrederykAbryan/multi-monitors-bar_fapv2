@@ -414,7 +414,15 @@ export default class MultiMonitorsExtension extends Extension {
 		} else if (!Main.layoutManager._startingUp && Main.overview.dash?.get_parent()) {
 			// Borrow the initialized Shell dash only when the pointer reveals it.
 			this._primaryDock = new MMDock.MultiMonitorsDock(primaryMonitor,
-				this._settings, { showInOverview: false, nativeDash: Main.overview.dash });
+				this._settings, {
+					showInOverview: false,
+					nativeDash: Main.overview.dash,
+					// The dash was destroyed under the dock (Dash to Dock
+					// owns it); the next relayout borrows the current one.
+					onLost: () => {
+						this._primaryDock = null;
+					},
+				});
 		}
 		if (this._mmMonitors !== newCount || this._primaryIndex !== newPrimary) {
 
