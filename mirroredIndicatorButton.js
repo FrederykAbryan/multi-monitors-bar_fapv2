@@ -200,6 +200,8 @@ export const MirroredIndicatorButton = GObject.registerClass(
             if (this._workspaceVertical === vertical)
                 return;
             this._workspaceVertical = vertical;
+            if (this._role.startsWith('appindicator-'))
+                this._syncAppIndicatorButtonStyle(vertical);
             if (this._role === 'activities')
                 this._updateWorkspaceDots();
             if (this._workspaceNameIcon)
@@ -247,11 +249,27 @@ export const MirroredIndicatorButton = GObject.registerClass(
                 }
 
                 this._createIndicatorClone();
+                // AppIndicator compact mode changes the outer button's inline
+                // -natural-hpadding as well as the icon's padding/margin.
+                // The icon copy already follows its style; the button must too.
+                if (role.startsWith('appindicator-')) {
+                    const syncStyle = () => this._syncAppIndicatorButtonStyle(!!this._panel._vertical);
+                    this._sourceIndicator.connectObject('notify::style', syncStyle, this);
+                    syncStyle();
+                }
                 this._setupSourcePresenceWatchers();
                 this._syncMirrorPresence();
             } else {
                 this._markEmpty();
             }
+        }
+
+        _syncAppIndicatorButtonStyle(vertical) {
+            if (!this._sourceIndicator)
+                return;
+            // Leave side bars to their own CSS; clear any inherited inline
+            // style when moving there and restore it on a horizontal bar.
+            this.set_style(vertical ? null : this._sourceIndicator.get_style());
         }
 
         _markEmpty() {
