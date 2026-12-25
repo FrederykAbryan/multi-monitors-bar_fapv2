@@ -249,15 +249,20 @@
     min-height: 24px;
 }
 
-/* Quick Settings (system tray) in extended monitor - consistent padding */
-.mm-quick-settings {
-    padding: 0 8px;
-    -natural-hpadding: 8px;
-    -minimum-hpadding: 8px;
+/* A single copied icon already has the theme's icon padding and margins.
+   Do not add the generic container padding a second time. */
+.mm-static-icon-only-copy {
+    padding: 0;
 }
 
+.multimonitor-panel-vertical .mm-static-icon-only-copy {
+    padding: 0 2px;
+}
+
+/* The Quick Settings clone already matches the original content allocation.
+   Let the outer panel-button use the native theme's horizontal padding. */
 .mm-quick-settings-box {
-    padding: 0 6px;
+    padding: 0;
     margin: 0;
 }
 

@@ -200,6 +200,10 @@ export const MirroredIndicatorButton = GObject.registerClass(
             if (this._workspaceVertical === vertical)
                 return;
             this._workspaceVertical = vertical;
+            if (this._role.startsWith('appindicator-'))
+                this._syncAppIndicatorButtonStyle(vertical);
+            if (this._directIconClone)
+                this._syncDirectIconCloneMargins(vertical);
             if (this._role === 'activities')
                 this._updateWorkspaceDots();
             if (this._workspaceNameIcon)
@@ -247,11 +251,27 @@ export const MirroredIndicatorButton = GObject.registerClass(
                 }
 
                 this._createIndicatorClone();
+                // AppIndicator compact mode changes the outer button's inline
+                // -natural-hpadding as well as the icon's padding/margin.
+                // The icon copy already follows its style; the button must too.
+                if (role.startsWith('appindicator-')) {
+                    const syncStyle = () => this._syncAppIndicatorButtonStyle(!!this._panel._vertical);
+                    this._sourceIndicator.connectObject('notify::style', syncStyle, this);
+                    syncStyle();
+                }
                 this._setupSourcePresenceWatchers();
                 this._syncMirrorPresence();
             } else {
                 this._markEmpty();
             }
+        }
+
+        _syncAppIndicatorButtonStyle(vertical) {
+            if (!this._sourceIndicator)
+                return;
+            // Leave side bars to their own CSS; clear any inherited inline
+            // style when moving there and restore it on a horizontal bar.
+            this.set_style(vertical ? null : this._sourceIndicator.get_style());
         }
 
         _markEmpty() {
@@ -941,7 +961,13 @@ export const MirroredIndicatorButton = GObject.registerClass(
                 this._astraSourceSizeReleases ??= [];
                 this._astraSourceSizeReleases.push(release);
             }
-            const wrapper = new St.Widget({
+            // A direct icon's allocation excludes its actor margins, but
+            // its parent button includes them in its preferred width. Use a
+            // neutral Clutter wrapper so St cannot replace the copied margins
+            // during a theme change (LogoMenu and DDCUtil brightness).
+            const directIcon = parent === this && source instanceof St.Icon;
+            const Wrapper = directIcon ? Clutter.Actor : St.Widget;
+            const wrapper = new Wrapper({
                 layout_manager: new Clutter.BinLayout(),
                 x_align: Clutter.ActorAlign.CENTER,
                 y_align: Clutter.ActorAlign.CENTER,
@@ -960,6 +986,18 @@ export const MirroredIndicatorButton = GObject.registerClass(
 
             wrapper.add_child(clone);
             parent.add_child(wrapper);
+
+            if (directIcon) {
+                this._directIconClone = {source, wrapper};
+                const syncMargins = () => this._syncDirectIconCloneMargins(!!this._panel._vertical);
+                source.connectObject(
+                    'notify::margin-left', syncMargins,
+                    'notify::margin-right', syncMargins,
+                    'notify::margin-top', syncMargins,
+                    'notify::margin-bottom', syncMargins,
+                    this);
+                syncMargins();
+            }
 
             const syncSize = () => {
                 const [width, height] = this._getActorAllocationSize(source);
@@ -989,6 +1027,16 @@ export const MirroredIndicatorButton = GObject.registerClass(
             this._allocationCloneTimeouts.push(timeoutId);
 
             return clone;
+        }
+
+        _syncDirectIconCloneMargins(vertical) {
+            const {source, wrapper} = this._directIconClone;
+            // Respect the source margins on horizontal panels only. Side bars
+            // remap clones into their existing compact, stacked layout.
+            wrapper.margin_left = vertical ? 0 : source.margin_left;
+            wrapper.margin_right = vertical ? 0 : source.margin_right;
+            wrapper.margin_top = vertical ? 0 : source.margin_top;
+            wrapper.margin_bottom = vertical ? 0 : source.margin_bottom;
         }
 
         _createAstraMultiComponentClone(source) {
@@ -3456,6 +3504,7 @@ export const MirroredIndicatorButton = GObject.registerClass(
             // for the non-destroy cleanup path too.
             this._sourceIndicator?.disconnectObject(this);
             this._sourcePresenceChild?.disconnectObject(this);
+            this._directIconClone = null;
             this._sourcePresenceChild = null;
             this._sourcePresenceWatched = false;
 
