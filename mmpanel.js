@@ -1076,8 +1076,18 @@ const MultiMonitorsPanel = GObject.registerClass(
             this._rightBox.allocate(section(end - rightSize, end));
             this._rightBox.clip_to_allocation = true;
 
-            // Center box - perfectly centered between left and right
-            this._centerBox.allocate(section(start + leftSize, end - rightSize));
+            // GNOME places a roomy horizontal center section at the ceiling
+            // of its ideal start (e.g. a 227px clock on a 1920px panel starts
+            // at x=847, not x=846). Allocate its natural width here rather
+            // than letting alignment inside a wider section round down.
+            let centerStart = start + leftSize;
+            let centerEnd = end - rightSize;
+            if (!vertical && centerEnd - centerStart > centerNat) {
+                centerStart = Math.min(centerEnd - centerNat,
+                    Math.ceil(centerStart + (centerEnd - centerStart - centerNat) / 2));
+                centerEnd = centerStart + centerNat;
+            }
+            this._centerBox.allocate(section(centerStart, centerEnd));
             // Keep the center actor from painting outside monitor bounds.
             this._centerBox.clip_to_allocation = true;
         }
